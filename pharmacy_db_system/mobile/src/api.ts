@@ -201,8 +201,8 @@ export const inventoryApi = {
 };
 
 export const notificationsApi = {
-  list: async (page: number, limit = 20) =>
-    (await api.get<NotificationPage>('/notifications', { params: { page, limit } })).data,
+  list: async (page: number, pharmacyId: number, limit = 20) =>
+    (await api.get<NotificationPage>('/notifications', { params: { page, limit, pharmacyId } })).data,
   markAllRead: () => api.patch('/notifications/read'),
 };
 
@@ -220,6 +220,15 @@ export const usersApi = {
     (await api.patch<User>(`/users/update/${userId}`, data)).data,
   deactivate: async (userId: number) => api.patch(`/users/deactivate/${userId}`),
   savePushToken: async (fcmToken: string) => api.post('/users/update-fcm-token', { fcmToken }),
+};
+
+export const evolutionApi = {
+  createInstance: async (data: { user_id: number; instance_name: string; mobile: string }) =>
+    (await api.post('/evolution/create', data)).data,
+  getPairingCode: async (instanceName: string) =>
+    (await api.get<{ pairingCode?: string | null; base64?: string | null }>('/evolution/pairing-code', {
+      params: { instance_name: instanceName },
+    })).data,
 };
 
 export const subscriptionApi = {

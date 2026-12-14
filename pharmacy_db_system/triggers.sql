@@ -145,3 +145,74 @@ CREATE TRIGGER trigger_check_pharmacy_message_limit
 BEFORE UPDATE OF messages_count, plan_id ON pharmacy_plan
 FOR EACH ROW
 EXECUTE FUNCTION check_pharmacy_message_limit();
+
+-- ==========================================
+-- 5. Enforce active-user limits by subscription plan
+-- ==========================================
+UPDATE plans
+SET max_users = CASE id
+    WHEN 1 THEN 1
+    WHEN 2 THEN 2
+    WHEN 3 THEN 4
+    WHEN 4 THEN 5
+END
+WHERE id IN (1, 2, 3, 4);
+
+CREATE OR REPLACE FUNCTION enforce_pharmacy_active_users_limit()
+RETURNS TRIGGER AS $$
+DECLARE
+    user_limit INT;
+    active_user_count BIGINT;
+BEGIN
+    IF NEW.is_active IS DISTINCT FROM TRUE THEN
+        RETURN NEW;
+    END IF;
+
+    IF TG_OP = 'UPDATE'
+       AND OLD.is_active = TRUE
+       AND OLD.pharmacy_id = NEW.pharmacy_id THEN
+        RETURN NEW;
+    END IF;
+
+    PERFORM id
+    FROM pharmacies
+    WHERE id = NEW.pharmacy_id
+    FOR UPDATE;
+
+    SELECT p.max_users
+    INTO user_limit
+    FROM subscriptions s
+    JOIN plans p ON p.id = s.plan_id
+    WHERE s.pharmacy_id = NEW.pharmacy_id
+      AND s.subscription_state = 'ACTIVE'
+    ORDER BY s.subscription_start DESC, s.id DESC
+    LIMIT 1;
+
+    IF user_limit IS NULL THEN
+        RAISE EXCEPTION USING
+            ERRCODE = 'P0001',
+            MESSAGE = 'NO_ACTIVE_SUBSCRIPTION';
+    END IF;
+
+    SELECT COUNT(*)
+    INTO active_user_count
+    FROM users u
+    WHERE u.pharmacy_id = NEW.pharmacy_id
+      AND u.is_active = TRUE
+      AND (TG_OP = 'INSERT' OR u.id <> NEW.id);
+
+    IF active_user_count >= user_limit THEN
+        RAISE EXCEPTION USING
+            ERRCODE = 'P0001',
+            MESSAGE = 'USERS_LIMIT_EXCEEDED';
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trigger_enforce_pharmacy_active_users_limit ON users;
+CREATE TRIGGER trigger_enforce_pharmacy_active_users_limit
+BEFORE INSERT OR UPDATE ON users
+FOR EACH ROW
+EXECUTE FUNCTION enforce_pharmacy_active_users_limit();
